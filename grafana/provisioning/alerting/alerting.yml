@@ -1,16 +1,73 @@
 # =============================================================
-# Grafana Unified Alerting (provisioning) — TODO
-# =============================================================
-# Tugas: buat minimal 1 contact point + notification policy + alert rule
-# (mis. untuk panel "Failed Logins / min"), lewat UI Grafana
-# (Alerting -> Contact points / Alert rules) atau lewat file ini.
-#
-# Penerima webhook yang sudah tersedia di stack:
-#   http://demo-app:8000/webhook/grafana
-# Notifikasi yang diterima bisa dilihat dengan:
-#   docker compose exec demo-app wget -qO- 127.0.0.1:8000/alerts
-#
-# Format provisioning:
-#   https://grafana.com/docs/grafana/latest/alerting/set-up/provision-alerting-resources/file-provisioning/
+# Grafana Unified Alerting (provisioning)
+# Contact point (webhook) + notification policy + alert rule
+# untuk panel "Failed Logins / min".
+# Cek notifikasi: docker compose exec demo-app wget -qO- 127.0.0.1:8000/alerts
 # =============================================================
 apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: webhook-demo-app
+    receivers:
+      - uid: webhook-demo-app
+        type: webhook
+        disableResolveMessage: false
+        settings:
+          url: http://demo-app:8000/webhook/grafana
+          httpMethod: POST
+
+policies:
+  - orgId: 1
+    receiver: webhook-demo-app
+    group_by: ['alertname']
+    group_wait: 10s
+    group_interval: 1m
+    repeat_interval: 1h
+
+groups:
+  - orgId: 1
+    name: security-alerts
+    folder: Security Monitoring
+    interval: 1m
+    rules:
+      - uid: failed-logins-high
+        title: Failed Logins High
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: high
+          team: security
+        annotations:
+          summary: "Failed login lebih dari 5 per menit"
+          description: "auth_failed_total (SSH + webapp) melewati ambang 5/menit."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus_ds
+            model:
+              refId: A
+              expr: sum(rate(auth_failed_total[5m])) * 60
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+              datasource: { type: __expr__, uid: __expr__ }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [5] }
+              datasource: { type: __expr__, uid: __expr__ }
